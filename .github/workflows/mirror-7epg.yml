@@ -1,0 +1,54 @@
+name: Mirror 7-day EPG
+
+on:
+  schedule:
+    - cron: '30 2,17 * * *'
+  workflow_dispatch:
+
+jobs:
+  mirror:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - name: 拉取上游七天节目单并校验
+        run: |
+          UPSTREAM="https://raw.githubusercontent.com/kuke31/xmlgz/main/all.xml.gz"
+
+          wget -q -T 30 -t 2 -O all.xml.gz.new "$UPSTREAM"
+
+          # 必须是 gzip 格式
+          file -b all.xml.gz.new | grep -qi gzip || { echo "❌ 上游不是 gzip 格式"; exit 1; }
+          gunzip -t all.xml.gz.new || { echo "❌ gzip 完整性校验失败"; exit 1; }
+
+          CH=$(gunzip -c all.xml.gz.new | grep -c '<channel ' || true)
+          echo "频道数：${CH}"
+          [ "${CH:-0}" -gt 0 ] || { echo "❌ 无有效频道数据"; exit 1; }
+
+          # 与现有文件比对，无变化则跳过提交
+          if [ -f all.xml.gz ] && cmp -s all.xml.gz all.xml.gz.new; then
+            echo "ℹ️ 与现有文件一致，跳过提交"
+            rm -f all.xml.gz.new
+          else
+            mv all.xml.gz.new all.xml.gz
+          fi
+
+      - name: 提交并推送
+        run: |
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add all.xml.gz
+
+          if git diff --cached --quiet; then
+            echo "ℹ️ 无变更，跳过提交"
+          else
+            git commit -m "镜像七天节目单: $(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M')(CST)"
+            git push
+            echo "✅ 推送成功"
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
